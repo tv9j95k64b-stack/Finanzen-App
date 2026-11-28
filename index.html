@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Haushalt">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#eef1f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#10161d" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png" type="image/png">
+<title>Haushalt</title>
+<style>
+:root {
+  /* Eine schmale Spalte fürs Handy. Laut ist nur der Betrag (Kassenbon-Streifen), alles andere bleibt ruhig. */
+  --paper: #eef1f0;
+  --surface: #ffffff;
+  --ink: #16202b;
+  --ink-soft: #566370;
+  --line: #cdd5d7;
+  --accent: #1f4fd8;
+  --accent-ink: #ffffff;
+  --ok: #17794a;
+  --warn: #a85b00;
+  --danger: #b3261e;
+  --hint-bg: #fff3d1;
+  --hint-ink: #5f4300;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-num: ui-monospace, "SF Mono", "Roboto Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --radius: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #10161d;
+    --surface: #19222c;
+    --ink: #e8edf1;
+    --ink-soft: #9aa7b4;
+    --line: #2f3c49;
+    --accent: #86a6ff;
+    --accent-ink: #0c1424;
+    --ok: #62cf98;
+    --warn: #f0b35a;
+    --danger: #ff8a80;
+    --hint-bg: #3a2f10;
+    --hint-ink: #f3d68a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.45 var(--font-body);
+}
+main {
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+h1, h2 { margin: 0; text-wrap: balance; }
+h1 { font-size: 1.3rem; font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.05rem; font-weight: 700; }
+p { margin: 0; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.kopf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.kopf-rechts { display: flex; align-items: center; gap: 8px; }
+.status {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink-soft);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.status.ok { color: var(--ok); border-color: var(--ok); }
+.status.offline { color: var(--warn); border-color: var(--warn); }
+.status.fehler { color: var(--danger); border-color: var(--danger); }
+.symbolknopf {
+  min-height: 36px;
+  min-width: 36px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.hinweis {
+  background: var(--hint-bg);
+  color: var(--hint-ink);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  font-size: 0.9rem;
+}
+.hinweis.fehler { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+
+form, .stapel { display: flex; flex-direction: column; gap: 20px; }
+.feld { display: flex; flex-direction: column; gap: 8px; }
+.feldname { font-size: 0.82rem; font-weight: 650; color: var(--ink-soft); }
+.fehlertext { font-size: 0.85rem; color: var(--danger); }
+.fehlertext:empty { display: none; }
+.klein { font-size: 0.8rem; color: var(--ink-soft); }
+
+.budgets { display: flex; flex-direction: column; gap: 12px; }
+.zeile { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.zeile > span:last-child { font-size: 0.82rem; color: var(--ink-soft); }
+.budget { display: flex; flex-direction: column; gap: 6px; }
+.budget-name { font-weight: 650; }
+.budget-name small { font-weight: 500; font-size: 0.8rem; color: var(--ink-soft); margin-left: 6px; }
+.budget-rest { font: 650 1.05rem var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.budget-rest small { font: 500 0.8rem var(--font-body); color: var(--ink-soft); margin-left: 4px; }
+.balken { position: relative; height: 8px; border-radius: 999px; background: var(--line); }
+.balken .fuellung { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--accent); }
+.balken .heute { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
+.budget.knapp .fuellung { background: var(--warn); }
+.budget.ueber .fuellung { background: var(--danger); }
+.budget.ueber .budget-rest, .budget.ueber .budget-rest small { color: var(--danger); }
+
+.bon {
+  background: var(--surface);
+  border-top: 2px dashed var(--line);
+  border-bottom: 2px dashed var(--line);
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bon-zeile { display: flex; align-items: baseline; gap: 10px; }
+.bon input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: right;
+  font: 600 2.75rem/1.1 var(--font-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.bon input::placeholder { color: var(--line); }
+.bon input:focus { outline: none; }
+.bon:focus-within { border-color: var(--accent); }
+.bon .euro { font: 600 2rem/1 var(--font-num); color: var(--ink-soft); }
+
+.kacheln { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.kachel, .chip { background: var(--surface); border: 1px solid var(--line); color: var(--ink); min-height: 48px; }
+.kachel { border-radius: var(--radius); padding: 8px 12px; text-align: left; font-size: 0.95rem; line-height: 1.25; }
+.chip { border-radius: 999px; padding: 8px 16px; min-height: 44px; font-size: 0.95rem; }
+.chip.klein { min-height: 36px; padding: 4px 12px; font-size: 0.85rem; align-self: flex-end; }
+.kachel[aria-pressed="true"], .chip[aria-pressed="true"] {
+  background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650;
+}
+.eingabe {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 1rem;
+  width: 100%;
+}
+input[type="date"].eingabe { width: auto; min-width: 9.5rem; }
+
+.speichern {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -16px;
+  padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.haupt {
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.zweit {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font-weight: 650;
+}
+.zweit.gefahr { border-color: var(--danger); color: var(--danger); }
+.meldung { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 0.9rem; color: var(--ok); font-weight: 600; }
+.meldung:empty { display: none; }
+.textknopf {
+  background: none; border: 0; padding: 6px 2px; color: var(--accent);
+  font-size: 0.88rem; font-weight: 650; text-decoration: underline; text-underline-offset: 3px;
+}
+.textknopf.gefahr { color: var(--danger); }
+
+.liste { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.liste li {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px;
+  padding: 10px 0; border-bottom: 1px solid var(--line); align-items: baseline;
+}
+.liste .was { font-weight: 650; overflow-wrap: anywhere; }
+.liste .betrag { font: 600 1rem var(--font-num); font-variant-numeric: tabular-nums; text-align: right; }
+.liste .meta { font-size: 0.85rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+.liste .rechts { display: flex; gap: 10px; justify-content: flex-end; align-items: center; }
+.pille { font-size: 0.72rem; font-weight: 650; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); white-space: nowrap; }
+.leer { color: var(--ink-soft); font-size: 0.9rem; padding: 12px 0; }
+
+.karte {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 14px; display: flex; flex-direction: column; gap: 12px;
+}
+.pruefliste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem; }
+.pruefliste .gut { color: var(--ok); }
+.pruefliste .warn { color: var(--warn); }
+.pruefliste .schlecht { color: var(--danger); }
+.knopfzeile { display: flex; flex-wrap: wrap; gap: 8px; }
+dl.daten { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 0.9rem; }
+dl.daten dt { color: var(--ink-soft); }
+dl.daten dd { margin: 0; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .kachel, .chip, .haupt { transition: background-color 0.12s ease, border-color 0.12s ease; }
+}
+</style>
+</head>
+<body>
+<main>
+
+  <!-- ============ Einrichtung ============ -->
+  <section id="einrichtung" class="stapel" hidden aria-labelledby="einrichtung-titel">
+    <h1 id="einrichtung-titel">Haushalt einrichten</h1>
+    <p class="klein" id="einrichtung-intro">Einmal je Handy. Die Angaben bleiben nur auf diesem Gerät.</p>
+    <form id="einrichtung-form" novalidate>
+      <div class="feld">
+        <label class="feldname" for="e-owner">GitHub-Benutzername</label>
+        <input class="eingabe" id="e-owner" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+      </div>
+      <div class="feld">
+        <label class="feldname" for="e-repo">Name des Datenspeichers</label>
+        <input class="eingabe" id="e-repo" type="text" value="finanz-daten" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+      </div>
+      <div class="feld">
+        <label class="feldname" for="e-token">Zugangsschlüssel</label>
+        <input class="eingabe" id="e-token" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="github_pat_…">
+        <button type="button" class="textknopf" id="e-token-zeigen" aria-pressed="false">Schlüssel anzeigen</button>
+      </div>
+      <div class="feld">
+        <label class="feldname" for="e-geraet">Wer nutzt dieses Handy?</label>
+        <input class="eingabe" id="e-geraet" type="text" autocomplete="off" maxlength="20" placeholder="z. B. dein Vorname">
+        <span class="klein">Steht bei jeder Buchung, damit ihr seht, wer sie erfasst hat.</span>
+      </div>
+      <ul class="pruefliste" id="e-pruefung" aria-live="polite"></ul>
+      <button type="submit" class="haupt" id="e-speichern">Verbinden und prüfen</button>
+      <button type="button" class="zweit" id="e-abbrechen" hidden>Abbrechen</button>
+    </form>
+  </section>
+
+  <!-- ============ Hauptansicht ============ -->
+  <section id="haupt" class="stapel" hidden>
+    <header class="kopf">
+      <h1>Haushalt</h1>
+      <div class="kopf-rechts">
+        <span class="status" id="status" role="status" aria-live="polite">…</span>
+        <button type="button" class="symbolknopf" id="aktualisieren" aria-label="Jetzt abgleichen">↻</button>
+        <button type="button" class="symbolknopf" id="zu-einstellungen">Einstellungen</button>
+      </div>
+    </header>
+
+    <div class="hinweis fehler" id="fehlerhinweis" hidden></div>
+
+    <section class="budgets" aria-labelledby="budget-titel">
+      <div class="zeile">
+        <h2 id="budget-titel">Budgets</h2>
+        <span id="budget-tage"></span>
+      </div>
+      <div class="budgets" id="budgetliste"></div>
+      <p class="hinweis" id="budget-hinweis" hidden></p>
+    </section>
+
+    <form id="formular" novalidate>
+      <div class="feld">
+        <label class="feldname" for="betrag">Betrag</label>
+        <div class="bon">
+          <div class="bon-zeile">
+            <input id="betrag" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-describedby="betrag-fehler">
+            <span class="euro" aria-hidden="true">€</span>
+          </div>
+          <button type="button" class="chip klein" id="erstattung" aria-pressed="false">Erstattung (Geld zurück)</button>
+        </div>
+        <div class="fehlertext" id="betrag-fehler" role="alert"></div>
+      </div>
+
+      <div class="feld">
+        <span class="feldname" id="konto-name">Konto</span>
+        <div class="chips" id="konten" role="group" aria-labelledby="konto-name"></div>
+        <div class="fehlertext" id="konto-fehler" role="alert"></div>
+      </div>
+
+      <div class="feld">
+        <label class="feldname" for="datum">Datum</label>
+        <div class="chips">
+          <button type="button" class="chip" id="heute" aria-pressed="true">Heute</button>
+          <button type="button" class="chip" id="gestern" aria-pressed="false">Gestern</button>
+          <input class="eingabe" id="datum" type="date">
+        </div>
+      </div>
+
+      <div class="feld">
+        <span class="feldname" id="kategorie-name">Kategorie</span>
+        <div class="kacheln" id="kategorien" role="group" aria-labelledby="kategorie-name"></div>
+        <div class="fehlertext" id="kategorie-fehler" role="alert"></div>
+      </div>
+
+      <div class="feld">
+        <label class="feldname" for="notiz">Notiz (optional)</label>
+        <input class="eingabe" id="notiz" type="text" autocomplete="off" maxlength="80">
+      </div>
+
+      <div class="speichern">
+        <div class="meldung" id="meldung" role="status" aria-live="polite"></div>
+        <button type="submit" class="haupt" id="speichern">Speichern</button>
+      </div>
+    </form>
+
+    <section class="stapel" aria-labelledby="liste-titel">
+      <div class="zeile">
+        <h2 id="liste-titel">Buchungen</h2>
+        <span id="monatssumme"></span>
+      </div>
+      <ul class="liste" id="liste"></ul>
+      <div class="leer" id="liste-leer" hidden>Noch keine Buchungen in diesem Monat.</div>
+      <button type="button" class="textknopf" id="liste-mehr" hidden></button>
+    </section>
+  </section>
+
+  <!-- ============ Einstellungen ============ -->
+  <section id="einstellungen" class="stapel" hidden aria-labelledby="einst-titel">
+    <header class="kopf">
+      <h1 id="einst-titel">Einstellungen</h1>
+      <button type="button" class="symbolknopf" id="zurueck">Fertig</button>
+    </header>
+    <div class="karte">
+      <dl class="daten" id="einst-daten"></dl>
+    </div>
+    <div class="karte">
+      <h2>Verbindung</h2>
+      <ul class="pruefliste" id="einst-pruefung" aria-live="polite"></ul>
+      <div class="knopfzeile">
+        <button type="button" class="zweit" id="einst-pruefen">Verbindung prüfen</button>
+        <button type="button" class="zweit" id="einst-aendern">Angaben ändern</button>
+      </div>
+    </div>
+    <div class="karte">
+      <h2>Dieses Handy abmelden</h2>
+      <p class="klein">Entfernt Schlüssel und zwischengespeicherte Daten von diesem Handy. Die Buchungen im Datenspeicher bleiben erhalten.</p>
+      <p class="hinweis" id="einst-warnung" hidden></p>
+      <div class="knopfzeile">
+        <button type="button" class="zweit gefahr" id="einst-abmelden">Abmelden</button>
+      </div>
+    </div>
+    <p class="klein" id="einst-version"></p>
+  </section>
+
+</main>
+<script src="app.js"></script>
+</body>
+</html>
