@@ -1,10 +1,10 @@
 /* Haushalt – Erfassung und Budgetstand.
    Enthält keine Daten, keine Namen und keinen Schlüssel. Alles Persönliche liegt im privaten
-   Datenspeicher (budgets.txt, buchungen/JJJJ-MM.csv) oder nur auf dem jeweiligen Handy. */
+   Datenspeicher (budgets.txt, uebertrag.txt, budgetverlauf.csv, buchungen/JJJJ-MM.csv) oder nur auf dem jeweiligen Handy. */
 (function () {
   'use strict';
 
-  var VERSION = '1.1.0';
+  var VERSION = '1.3.0';
   var API = 'https://api.github.com';
   var STORE = 'haushalt-app-v1';
   var KOPF = ['id', 'datum', 'betrag', 'kategorie', 'konto', 'notiz', 'erfasst_von', 'erfasst_am'];
@@ -131,16 +131,76 @@
     if (!cfg.konten.length) throw new Error('Der Budget-Code enthält keine Konten mit Budget.');
     return cfg;
   }
-  function budgetStand(rows, eintrag) {
-    var ausgegeben = rows.reduce(function (s, b) {
+  function cent(n) { return Math.round(n * 100) / 100; }
+  function budgetStand(rows, eintrag, uebertrag) {
+    var ausgegeben = cent(rows.reduce(function (s, b) {
       return b.konto === eintrag.konto ? s + Number(b.betrag) : s;
-    }, 0);
-    ausgegeben = Math.round(ausgegeben * 100) / 100;
+    }, 0));
+    var verfuegbar = cent(eintrag.betrag + (uebertrag || 0));
+    var uebrig = cent(verfuegbar - ausgegeben);
     return {
       ausgegeben: ausgegeben,
-      uebrig: Math.round((eintrag.betrag - ausgegeben) * 100) / 100,
-      anteil: eintrag.betrag > 0 ? ausgegeben / eintrag.betrag : (ausgegeben > 0 ? 1 : 0)
+      verfuegbar: verfuegbar,
+      uebrig: uebrig,
+      anteil: verfuegbar > 0 ? ausgegeben / verfuegbar : (uebrig < 0 ? 1 : 0)
     };
+  }
+
+  /* Monatsübertrag: Was in einem abgeschlossenen Monat übrig oder überzogen ist, zählt im Folgemonat mit.
+     uebertrag.txt nennt den ersten Monat, dessen Rest übertragen wird ("UE1;2026-12" oder "UE1;aus").
+     budgetverlauf.csv hält die Budgets je Monat fest, weil budgets.txt vergangene Monate verliert. */
+  function monatPlus(monat, n) {
+    var t = monat.split('-'), i = +t[0] * 12 + (+t[1] - 1) + n;
+    return Math.floor(i / 12) + '-' + String(i % 12 + 1).padStart(2, '0');
+  }
+  function parseUebertrag(text) {
+    var m = /^UE1;(aus|\d{4}-(?:0[1-9]|1[0-2]))$/.exec(String(text || '').replace(/^\uFEFF/, '').trim());
+    if (!m) throw new Error('uebertrag.txt ist nicht lesbar. Lege den Monatsübertrag unter Einstellungen neu fest.');
+    return m[1] === 'aus' ? null : m[1];
+  }
+  function verlaufLesen(text) {
+    var z = csvZeilen(text), v = {};
+    if (!z.length) return v;
+    if (z[0].map(function (k) { return k.trim(); }).join(';') !== 'monat;budget;konto;betrag') {
+      throw new Error('budgetverlauf.csv hat keine gültige Kopfzeile.');
+    }
+    z.slice(1).forEach(function (f) {
+      var betrag = Number(String(f[3]).replace(',', '.'));
+      if (!/^\d{4}-\d{2}$/.test(f[0]) || !f[2] || !f[3] || !isFinite(betrag)) {
+        throw new Error('budgetverlauf.csv enthält eine unlesbare Zeile: ' + f.join(';').slice(0, 40));
+      }
+      (v[f[0]] = v[f[0]] || []).push({ budget: f[1], konto: f[2], betrag: betrag });
+    });
+    return v;
+  }
+  function verlaufSchreiben(v) {
+    var out = ['monat;budget;konto;betrag'];
+    Object.keys(v).sort().forEach(function (m) {
+      v[m].forEach(function (e) { out.push([m, csvFeld(e.budget), csvFeld(e.konto), e.betrag.toFixed(2)].join(';')); });
+    });
+    return out.join('\r\n') + '\r\n';
+  }
+  /* Der laufende Monat folgt budgets.txt, abgeschlossene Monate werden nur ergänzt und nie überschrieben. */
+  function verlaufErgaenzen(v, plan, start, monat) {
+    var neu = {};
+    Object.keys(v).forEach(function (m) { neu[m] = v[m]; });
+    for (var m = start; m <= monat; m = monatPlus(m, 1)) {
+      if (plan[m] && (m === monat || !neu[m])) neu[m] = plan[m];
+    }
+    return neu;
+  }
+  /* Liefert je Konto den Übertrag in den Monat. fehlt: Buchungen noch nicht geladen. luecken: Monate ohne Budgets. */
+  function uebertragRechnen(start, monat, verlauf, buchungenIn) {
+    var erg = { konten: {}, luecken: [], fehlt: false };
+    for (var m = start; m < monat; m = monatPlus(m, 1)) {
+      var rows = buchungenIn(m);
+      if (!rows) { erg.fehlt = true; return erg; }
+      if (!verlauf[m]) { erg.luecken.push(m); continue; }
+      verlauf[m].forEach(function (e) {
+        erg.konten[e.konto] = budgetStand(rows, e, erg.konten[e.konto]).uebrig;
+      });
+    }
+    return erg;
   }
   function utf8NachB64(s) {
     var bytes = new TextEncoder().encode(s), bin = '';
@@ -160,7 +220,8 @@
   function leer() {
     return {
       einstellungen: null, config: null, configFehler: null, monate: {}, warteschlange: [],
-      zaehler: {}, letztesKonto: null, letzteSync: null, fehler: null
+      zaehler: {}, letztesKonto: null, letzteSync: null, fehler: null,
+      uebertragAb: null, uebertragFehler: null, verlauf: {}, buchungsMonate: []
     };
   }
   var speicherOk = true;
@@ -184,6 +245,7 @@
   /* ---------------- Hilfen ---------------- */
   var eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
   var eurGanz = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+  function betragKurz(n) { return (n % 1 ? eur : eurGanz).format(n); }
   var tagFmt = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
   var monatFmt = new Intl.DateTimeFormat('de-DE', { month: 'long' });
   var zeitFmt = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -204,6 +266,7 @@
   function alsDatum(iso) { var t = iso.split('-'); return new Date(+t[0], +t[1] - 1, +t[2]); }
   function aktuellerMonat() { return tagVor(0).slice(0, 7); }
   function monatName(monat) { return monatFmt.format(alsDatum(monat + '-01')); }
+  function monatMitJahr(monat) { return monatName(monat) + ' ' + monat.slice(0, 4); }
   function pfadMonat(monat) { return 'buchungen/' + monat + '.csv'; }
   function warte(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -324,7 +387,7 @@
           var erledigt = {};
           ops.forEach(function (o) { erledigt[o.opId] = true; });
           S.warteschlange = S.warteschlange.filter(function (o) { return !erledigt[o.opId]; });
-          S.monate[monat] = { rows: erg.wert, stand: new Date().toISOString() };
+          S.monate[monat] = { rows: erg.wert, sha: erg.sha, stand: new Date().toISOString() };
           sichern();
         });
       });
@@ -332,15 +395,66 @@
   }
   function holen() {
     var monat = aktuellerMonat();
-    return Promise.all([dateiLesen('budgets.txt'), dateiLesen(pfadMonat(monat))]).then(function (e) {
+    return Promise.all([dateiLesen('budgets.txt'), dateiLesen(pfadMonat(monat)), dateiLesen('uebertrag.txt'),
+      gh('GET', '/contents/buchungen', null, true)]).then(function (e) {
       if (e[0]) {
         try { S.config = parseBudgetCode(e[0].text); S.configFehler = null; }
         catch (err) { S.configFehler = err.message; }
       } else {
         S.configFehler = 'Im Datenspeicher fehlt die Datei budgets.txt. Lege sie wie in der Anleitung beschrieben an.';
       }
-      S.monate[monat] = { rows: e[1] ? csvLesen(e[1].text) : [], stand: new Date().toISOString() };
-      Object.keys(S.monate).sort().slice(0, -3).forEach(function (m) { delete S.monate[m]; });
+      S.monate[monat] = { rows: e[1] ? csvLesen(e[1].text) : [], sha: e[1] ? e[1].sha : null, stand: new Date().toISOString() };
+      var shas = {};
+      (Array.isArray(e[3].data) ? e[3].data : []).forEach(function (d) {
+        if (/^\d{4}-\d{2}\.csv$/.test(d.name)) shas[d.name.slice(0, 7)] = d.sha;
+      });
+      S.buchungsMonate = Object.keys(shas).sort();
+      S.uebertragFehler = null;
+      try { S.uebertragAb = e[2] ? parseUebertrag(e[2].text) : null; }
+      catch (err) { S.uebertragAb = null; S.uebertragFehler = err.message; }
+      var noetig = {};
+      if (listenMonat && listenMonat !== monat) noetig[listenMonat] = true;
+      if (S.uebertragAb) for (var m = S.uebertragAb; m < monat; m = monatPlus(m, 1)) noetig[m] = true;
+      return monateHolen(Object.keys(noetig), shas).then(function () {
+        return S.uebertragAb ? verlaufHolen(monat) : null;
+      });
+    }).then(function () {
+      Object.keys(S.monate).sort().slice(0, -3).forEach(function (m) {
+        if (m !== listenMonat && (!S.uebertragAb || m < S.uebertragAb)) delete S.monate[m];
+      });
+    });
+  }
+  /* Holt andere Monate als den laufenden nur, wenn sich ihre Datei geändert hat (Nachbuchung, Löschung). */
+  function monateHolen(monate, shas) {
+    return Promise.all(monate.map(function (m) {
+      if (!shas[m]) { S.monate[m] = { rows: [], sha: null }; return null; }
+      if (S.monate[m] && S.monate[m].sha === shas[m]) return null;
+      return dateiLesen(pfadMonat(m)).then(function (d) {
+        S.monate[m] = { rows: d ? csvLesen(d.text) : [], sha: d ? d.sha : null };
+      });
+    }));
+  }
+  /* Schreibt die Budgets je Monat fort, sobald sich etwas geändert hat. */
+  function verlaufHolen(monat) {
+    var start = S.uebertragAb;
+    return dateiLesen('budgetverlauf.csv').then(function (d) {
+      var plan = S.config && !S.configFehler ? S.config.monate : {};
+      var alt;
+      try { alt = verlaufLesen(d ? d.text : ''); }
+      catch (err) { S.uebertragFehler = err.message; return; }
+      S.verlauf = verlaufErgaenzen(alt, plan, start, monat);
+      if (verlaufSchreiben(S.verlauf) === verlaufSchreiben(alt)) return;
+      return dateiAendern('budgetverlauf.csv', function (text) {
+        var v = verlaufErgaenzen(verlaufLesen(text || ''), plan, start, monat);
+        return { text: verlaufSchreiben(v), wert: v };
+      }, 'Budgets für den Übertrag festgehalten').then(function (erg) { S.verlauf = erg.wert; });
+    });
+  }
+  function uebertragIn(monat) {
+    if (!S.uebertragAb || S.uebertragFehler) return null;
+    var plan = S.config ? S.config.monate : {};
+    return uebertragRechnen(S.uebertragAb, monat, verlaufErgaenzen(S.verlauf, plan, S.uebertragAb, monat), function (m) {
+      return S.monate[m] ? sichtbareBuchungen(m) : null;
     });
   }
 
@@ -388,6 +502,7 @@
 
   var auswahl = { kategorie: null, konto: null, erstattung: false };
   var listeAlle = false;
+  var listenMonat = null; /* null = laufender Monat */
 
   function zeichneAlles() {
     if (ansicht === 'haupt') {
@@ -434,23 +549,28 @@
     if (S.configFehler) texte.push(S.configFehler);
     if (S.config && !eintraege) texte.push('Für ' + monatName(monat) + ' stehen keine Budgets in budgets.txt. Erzeuge den Budget-Code in Excel neu und ersetze den Inhalt von budgets.txt.');
     if (!S.config && !S.configFehler) texte.push('Budgets werden geladen …');
+    var ue = uebertragIn(monat);
+    if (S.uebertragFehler) texte.push(S.uebertragFehler + ' Die Budgets stehen bis dahin ohne Übertrag da.');
+    else if (ue && ue.fehlt) texte.push('Der Übertrag ist noch nicht geladen, die Budgets stehen gerade ohne ihn da.');
+    else if (ue && ue.luecken.length) texte.push('Ohne Budgets und deshalb nicht im Übertrag: ' + ue.luecken.map(monatMitJahr).join(', ') + '.');
     hinweis.hidden = !texte.length;
     hinweis.textContent = texte.join(' ');
     if (!eintraege) return;
     var rows = sichtbareBuchungen(monat);
     eintraege.forEach(function (eintrag) {
-      var st = budgetStand(rows, eintrag);
+      var mit = ue && !ue.fehlt ? ue.konten[eintrag.konto] || 0 : 0;
+      var st = budgetStand(rows, eintrag, mit);
       var box = el('div', 'budget' + (st.uebrig < 0 ? ' ueber' : st.anteil >= 0.85 ? ' knapp' : ''));
       var kopf = el('div', 'zeile');
       var name = el('span', 'budget-name', eintrag.budget);
-      name.appendChild(el('small', '', 'von ' + eurGanz.format(eintrag.betrag)));
+      name.appendChild(el('small', '', 'von ' + betragKurz(st.verfuegbar)));
       var uebrig = el('span', 'budget-rest', eur.format(Math.abs(st.uebrig)));
       uebrig.appendChild(el('small', '', st.uebrig < 0 ? 'überzogen' : 'übrig'));
       kopf.appendChild(name);
       kopf.appendChild(uebrig);
       var balken = el('div', 'balken');
       balken.setAttribute('role', 'img');
-      balken.setAttribute('aria-label', eur.format(st.ausgegeben) + ' von ' + eurGanz.format(eintrag.betrag) + ' ausgegeben');
+      balken.setAttribute('aria-label', eur.format(st.ausgegeben) + ' von ' + betragKurz(st.verfuegbar) + ' ausgegeben');
       var fuellung = el('div', 'fuellung');
       fuellung.style.width = Math.max(0, Math.min(1, st.anteil)) * 100 + '%';
       var strich = el('div', 'heute');
@@ -459,6 +579,10 @@
       balken.appendChild(strich);
       box.appendChild(kopf);
       box.appendChild(balken);
+      if (mit) {
+        box.appendChild(el('span', 'klein', betragKurz(eintrag.betrag) + (mit > 0 ? ' + ' : ' − ') + eur.format(Math.abs(mit)) +
+          (mit > 0 ? ' Rest' : ' Minus') + ' aus ' + monatName(monatPlus(monat, -1))));
+      }
       liste.appendChild(box);
     });
   }
@@ -520,15 +644,38 @@
       feld.appendChild(k);
     });
   }
+  function zeichneMonatswahl(monat) {
+    var feld = $('liste-monat');
+    var da = {};
+    da[aktuellerMonat()] = da[monat] = true;
+    S.buchungsMonate.forEach(function (m) { da[m] = true; });
+    S.warteschlange.forEach(function (o) { da[o.monat] = true; });
+    var monate = Object.keys(da).sort().reverse();
+    /* Nur bei Änderung neu aufbauen, damit eine geöffnete Auswahl nicht zuklappt. */
+    if (feld.dataset.monate !== monate.join()) {
+      feld.dataset.monate = monate.join();
+      feld.textContent = '';
+      monate.forEach(function (m) {
+        var o = el('option', '', monatMitJahr(m));
+        o.value = m;
+        feld.appendChild(o);
+      });
+    }
+    feld.value = monat;
+  }
   function zeichneListe() {
-    var monat = aktuellerMonat();
+    if (listenMonat === aktuellerMonat()) listenMonat = null;
+    var monat = listenMonat || aktuellerMonat();
+    var geladen = !listenMonat || !!S.monate[monat] || S.buchungsMonate.indexOf(monat) === -1;
+    zeichneMonatswahl(monat);
     var liste = $('liste');
     liste.textContent = '';
     /* Die Übersicht folgt dem im Formular gewählten Konto. Ohne Konto (budgets.txt fehlt) alle Buchungen. */
     var konto = auswahl.konto;
     var alle = sichtbareBuchungen(monat).filter(function (b) { return !konto || b.konto === konto; }).reverse();
     $('liste-titel').textContent = konto ? 'Buchungen ' + konto : 'Buchungen';
-    $('liste-leer').textContent = konto ? 'Noch keine Buchungen auf ' + konto + ' in diesem Monat.' : 'Noch keine Buchungen in diesem Monat.';
+    $('liste-leer').textContent = konto ? 'Keine Buchungen auf ' + konto + ' im ' + monatMitJahr(monat) + '.' : 'Keine Buchungen im ' + monatMitJahr(monat) + '.';
+    if (!geladen) $('liste-leer').textContent = laeuft || nochmal ? 'Buchungen werden geladen …' : 'Dieser Monat ist noch nicht geladen. Bitte mit Verbindung auf ↻ tippen.';
     var zeigen = listeAlle ? alle : alle.slice(0, LISTE_ANFANG);
     zeigen.forEach(function (b) {
       var li = el('li');
@@ -549,12 +696,12 @@
       li.appendChild(rechts);
       liste.appendChild(li);
     });
-    $('liste-leer').hidden = alle.length > 0;
+    $('liste-leer').hidden = geladen && alle.length > 0;
     var mehr = alle.length - zeigen.length;
     $('liste-mehr').hidden = mehr <= 0;
     $('liste-mehr').textContent = mehr > 0 ? 'Alle anzeigen (' + mehr + ' weitere)' : '';
     var summe = alle.reduce(function (s, b) { return s + Number(b.betrag); }, 0);
-    $('monatssumme').textContent = monatName(monat) + ': ' + eur.format(summe);
+    $('monatssumme').textContent = geladen ? 'Summe ' + eur.format(summe) : '';
   }
 
   /* ---------------- Formular ---------------- */
@@ -587,6 +734,13 @@
       $('erstattung').setAttribute('aria-pressed', auswahl.erstattung ? 'true' : 'false');
     });
     $('betrag').addEventListener('input', function () { $('betrag-fehler').textContent = ''; });
+    $('liste-monat').addEventListener('change', function () {
+      var m = $('liste-monat').value;
+      listenMonat = m === aktuellerMonat() ? null : m;
+      listeAlle = false;
+      if (listenMonat) sync();
+      zeichneListe();
+    });
     $('liste-mehr').addEventListener('click', function () { listeAlle = true; zeichneListe(); });
     $('formular').addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -614,7 +768,7 @@
       $('erstattung').setAttribute('aria-pressed', 'false');
       markiere($('kategorien'), null);
       var monat = b.datum.slice(0, 7);
-      var zusatz = monat !== aktuellerMonat() ? ' (für ' + monatName(monat) + ')' : '';
+      var zusatz = monat !== aktuellerMonat() ? ' (für ' + monatName(monat) + (S.uebertragAb && monat >= S.uebertragAb && monat < aktuellerMonat() ? ', zählt in den Übertrag' : '') + ')' : '';
       melde('Gespeichert: ' + eur.format(b.betrag) + ' · ' + b.kategorie + zusatz, function () { loeschen(b.id, monat); });
     });
   }
@@ -697,7 +851,7 @@
         if (!erg.ok) return;
         var wechsel = !S.einstellungen || S.einstellungen.owner !== einst.owner || S.einstellungen.repo !== einst.repo;
         S.einstellungen = einst;
-        if (wechsel) { S.config = null; S.configFehler = null; S.monate = {}; }
+        if (wechsel) { S.config = null; S.configFehler = null; S.monate = {}; S.uebertragAb = null; S.uebertragFehler = null; S.verlauf = {}; S.buchungsMonate = []; listenMonat = null; }
         S.fehler = null;
         sichern();
         zeige('haupt');
@@ -725,10 +879,47 @@
     w.textContent = S.warteschlange.length
       ? 'Achtung: ' + S.warteschlange.length + ' Änderung(en) sind noch nicht übertragen und gingen beim Abmelden verloren.'
       : '';
+    zeichneUebertragWahl();
     $('einst-version').textContent = 'App-Version ' + VERSION;
   }
+  function zeichneUebertragWahl() {
+    var feld = $('ue-monat');
+    if (document.activeElement === feld || $('ue-speichern').disabled) return;
+    var naechster = monatPlus(aktuellerMonat(), 1);
+    var monate = {};
+    if (S.config) Object.keys(S.config.monate).forEach(function (m) { monate[m] = true; });
+    Object.keys(S.verlauf).forEach(function (m) { monate[m] = true; });
+    if (S.uebertragAb) monate[S.uebertragAb] = true;
+    feld.textContent = '';
+    function wahl(wert, text) {
+      var o = el('option', '', text);
+      o.value = wert;
+      feld.appendChild(o);
+    }
+    wahl('aus', 'Kein Übertrag');
+    Object.keys(monate).sort().forEach(function (m) {
+      if (m <= naechster || m === S.uebertragAb) wahl(m, monatMitJahr(m) + ' (zählt ab ' + monatName(monatPlus(m, 1)) + ')');
+    });
+    feld.value = S.uebertragAb || 'aus';
+  }
+  function uebertragSpeichern() {
+    var knopfS = $('ue-speichern'), info = $('ue-meldung'), wert = $('ue-monat').value;
+    knopfS.disabled = true;
+    info.textContent = 'Wird gespeichert …';
+    dateiAendern('uebertrag.txt', function () { return { text: 'UE1;' + wert + '\n', wert: wert }; },
+      'Monatsübertrag festgelegt von ' + (S.einstellungen.geraet || 'Handy')).then(function () {
+      S.uebertragAb = wert === 'aus' ? null : wert;
+      S.uebertragFehler = null;
+      sichern();
+      info.textContent = 'Gespeichert. Gilt für beide Handys.';
+      return sync();
+    }).catch(function (err) {
+      info.textContent = 'Nicht gespeichert. ' + (err.offline ? 'Dafür braucht die App eine Verbindung.' : meldung(err));
+    }).then(function () { knopfS.disabled = false; });
+  }
   function einstellungenEinrichten() {
-    $('zu-einstellungen').addEventListener('click', function () { $('einst-pruefung').textContent = ''; zeige('einstellungen'); });
+    $('ue-speichern').addEventListener('click', uebertragSpeichern);
+    $('zu-einstellungen').addEventListener('click', function () { $('einst-pruefung').textContent = ''; $('ue-meldung').textContent = ''; zeige('einstellungen'); });
     $('zurueck').addEventListener('click', function () { zeige('haupt'); });
     $('einst-pruefen').addEventListener('click', function () { pruefen(S.einstellungen, 'einst-pruefung'); });
     $('einst-aendern').addEventListener('click', function () { einrichtungZeigen(true); });
@@ -741,6 +932,7 @@
         return;
       }
       S = leer();
+      listenMonat = null;
       try { localStorage.removeItem(STORE); } catch (e) { /* nichts */ }
       einrichtungZeigen(false);
     });

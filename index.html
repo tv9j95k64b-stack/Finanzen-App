@@ -170,6 +170,7 @@ form, .stapel { display: flex; flex-direction: column; gap: 20px; }
 .kachel[aria-pressed="true"], .chip[aria-pressed="true"] {
   background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650;
 }
+select.eingabe { color: var(--ink); }
 .eingabe {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -353,6 +354,7 @@ dl.daten dd { margin: 0; overflow-wrap: anywhere; }
         <h2 id="liste-titel">Buchungen</h2>
         <span id="monatssumme"></span>
       </div>
+      <select class="eingabe" id="liste-monat" aria-label="Monat der Buchungsliste"></select>
       <ul class="liste" id="liste"></ul>
       <div class="leer" id="liste-leer" hidden>Noch keine Buchungen in diesem Monat.</div>
       <button type="button" class="textknopf" id="liste-mehr" hidden></button>
@@ -367,6 +369,18 @@ dl.daten dd { margin: 0; overflow-wrap: anywhere; }
     </header>
     <div class="karte">
       <dl class="daten" id="einst-daten"></dl>
+    </div>
+    <div class="karte">
+      <h2>Monatsübertrag</h2>
+      <p class="klein">Was am Monatsende je Konto übrig oder überzogen ist, zählt im Folgemonat mit und läuft so von Monat zu Monat weiter. Auch Nachbuchungen in alte Monate fließen ein.</p>
+      <div class="feld">
+        <label class="feldname" for="ue-monat">Erster Monat, dessen Rest übertragen wird</label>
+        <select class="eingabe" id="ue-monat"></select>
+      </div>
+      <div class="knopfzeile">
+        <button type="button" class="zweit" id="ue-speichern">Übertrag speichern</button>
+      </div>
+      <p class="klein" id="ue-meldung" role="status" aria-live="polite"></p>
     </div>
     <div class="karte">
       <h2>Verbindung</h2>
