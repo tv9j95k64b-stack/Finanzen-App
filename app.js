@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
   var API = 'https://api.github.com';
   var STORE = 'haushalt-app-v1';
   var KOPF = ['id', 'datum', 'betrag', 'kategorie', 'konto', 'notiz', 'erfasst_von', 'erfasst_am'];
@@ -495,6 +495,8 @@
         auswahl.konto = name;
         $('konto-fehler').textContent = '';
         markiere(feld, name);
+        listeAlle = false;
+        zeichneListe();
       });
       feld.appendChild(k);
     });
@@ -522,13 +524,17 @@
     var monat = aktuellerMonat();
     var liste = $('liste');
     liste.textContent = '';
-    var alle = sichtbareBuchungen(monat).reverse();
+    /* Die Übersicht folgt dem im Formular gewählten Konto. Ohne Konto (budgets.txt fehlt) alle Buchungen. */
+    var konto = auswahl.konto;
+    var alle = sichtbareBuchungen(monat).filter(function (b) { return !konto || b.konto === konto; }).reverse();
+    $('liste-titel').textContent = konto ? 'Buchungen ' + konto : 'Buchungen';
+    $('liste-leer').textContent = konto ? 'Noch keine Buchungen auf ' + konto + ' in diesem Monat.' : 'Noch keine Buchungen in diesem Monat.';
     var zeigen = listeAlle ? alle : alle.slice(0, LISTE_ANFANG);
     zeigen.forEach(function (b) {
       var li = el('li');
       li.appendChild(el('span', 'was', b.kategorie));
       li.appendChild(el('span', 'betrag', eur.format(b.betrag)));
-      li.appendChild(el('span', 'meta', [tagFmt.format(alsDatum(b.datum)), b.konto, b.erfasst_von, b.notiz].filter(Boolean).join(' · ')));
+      li.appendChild(el('span', 'meta', [tagFmt.format(alsDatum(b.datum)), konto ? '' : b.konto, b.erfasst_von, b.notiz].filter(Boolean).join(' · ')));
       var rechts = el('span', 'rechts');
       if (b.offen) rechts.appendChild(el('span', 'pille', 'wartet'));
       var weg = el('button', 'textknopf gefahr', 'Löschen');
