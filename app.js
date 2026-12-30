@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.0';
+  var VERSION = '1.4.0';
   var API = 'https://api.github.com';
   var STORE = 'haushalt-app-v1';
   var KOPF = ['id', 'datum', 'betrag', 'kategorie', 'konto', 'notiz', 'erfasst_von', 'erfasst_am'];

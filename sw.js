@@ -1,5 +1,5 @@
 /* Hält die App-Dateien für den Start ohne Netz bereit. Anfragen an GitHub laufen nie über den Zwischenspeicher. */
-var CACHE = 'haushalt-1.3.0';
+var CACHE = 'haushalt-1.4.0';
 var DATEIEN = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {

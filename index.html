@@ -212,6 +212,7 @@ input[type="date"].eingabe { width: auto; min-width: 9.5rem; }
   color: var(--accent);
   font-weight: 650;
 }
+a.zweit { display: inline-flex; align-items: center; text-decoration: none; }
 .zweit.gefahr { border-color: var(--danger); color: var(--danger); }
 .meldung { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 0.9rem; color: var(--ok); font-weight: 600; }
 .meldung:empty { display: none; }
@@ -381,6 +382,13 @@ dl.daten dd { margin: 0; overflow-wrap: anywhere; }
         <button type="button" class="zweit" id="ue-speichern">Übertrag speichern</button>
       </div>
       <p class="klein" id="ue-meldung" role="status" aria-live="polite"></p>
+    </div>
+    <div class="karte">
+      <h2>Finanzzentrale</h2>
+      <p class="klein">Vermögen, Geldfluss und Freistellungsaufträge. Nutzt die Verbindung dieses Handys.</p>
+      <div class="knopfzeile">
+        <a class="zweit" id="zur-zentrale" href="zentrale/">Finanzzentrale öffnen</a>
+      </div>
     </div>
     <div class="karte">
       <h2>Verbindung</h2>
